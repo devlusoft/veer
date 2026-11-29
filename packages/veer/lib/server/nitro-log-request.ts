@@ -1,7 +1,10 @@
 import { definePlugin } from 'nitro'
 import { getRequestURL } from 'nitro/h3'
 import type { HTTPEvent, H3Event } from 'nitro/h3'
-import { logRequest } from '../utils/logger'
+import { isSilent } from '../utils/logger'
+import type { LogLevel } from './log-format'
+import { logger, logWithPrettyFormat } from './logger'
+import { formatRequestLine, type RequestKind, type RequestLogFields } from './request-log-format'
 import { isVeerError } from '../runtime/error'
 
 function methodOf(event: HTTPEvent): string {
@@ -21,7 +24,7 @@ function classify(
   url: string,
   contentType: string | null,
   status: number,
-): string | undefined {
+): RequestKind {
   if (status >= 500) return 'error'
   if (ASSET_RE.test(url)) return 'asset'
   const apiPrefix = process.env.VEER_API_PREFIX || '/api'
@@ -41,6 +44,17 @@ function fullPath(event: HTTPEvent): string {
   return u.pathname + u.search
 }
 
+function levelForStatus(status: number): LogLevel {
+  if (status >= 500) return 'error'
+  if (status >= 400) return 'warn'
+  return 'info'
+}
+
+function writeRequestLog(request: RequestLogFields): void {
+  if (isSilent()) return
+  logWithPrettyFormat(levelForStatus(request.status), 'request', { ...request }, formatRequestLine(request))
+}
+
 export default definePlugin((nitroApp) => {
   nitroApp.hooks.hook('request', (event: HTTPEvent) => {
     ;(event as VeerH3Event).context.__veerStartedAt = performance.now()
@@ -56,18 +70,21 @@ export default definePlugin((nitroApp) => {
     const method = methodOf(event)
     const status = res.status
     const contentType = res.headers.get('content-type')
-    const label = classify(url, contentType, status)
-
-    logRequest(method, url, status, durationMs, label)
+    const kind = classify(url, contentType, status)
+    writeRequestLog({ method, path: url, status, durationMs, kind })
   })
 
   nitroApp.hooks.hook('error', (error, ctx) => {
     const event = ctx.event as H3Event | undefined
     if (!event) return
 
-    const url = fullPath(event)
-    const method = methodOf(event)
     const status = isVeerError(error) ? error.status : 500
-    logRequest(method, url, status, 0, 'error', error.message)
+    if (status < 500) return
+    logger.error('request failed', {
+      method: methodOf(event),
+      path: fullPath(event),
+      status,
+      err: error,
+    })
   })
 })

@@ -20,29 +20,53 @@ function toJsonLine(event: LogEvent): string {
 
 let unknownLevelReported = false
 
-function formatLine(event: LogEvent, output: Exclude<LogOutput, 'silent'>): string {
-  return output === 'json' ? toJsonLine(event) : formatPrettyLine(event)
+export type PrettyFormatter = (event: LogEvent) => string
+
+function formatLine(
+  event: LogEvent,
+  output: Exclude<LogOutput, 'silent'>,
+  formatPretty: PrettyFormatter,
+): string {
+  return output === 'json' ? toJsonLine(event) : formatPretty(event)
 }
 
-function write(config: LogConfig, level: LogLevel, msg: string, fields: LogFields): void {
+function write(
+  config: LogConfig,
+  level: LogLevel,
+  msg: string,
+  fields: LogFields,
+  formatPretty: PrettyFormatter,
+): void {
   if (config.output === 'silent' || !isLevelEnabled(level, config.minLevel)) return
   const event: LogEvent = { level, msg, fields, time: new Date() }
-  process.stdout.write(`${formatLine(event, config.output)}\n`)
+  process.stdout.write(`${formatLine(event, config.output, formatPretty)}\n`)
 }
 
 function reportUnknownLevel(config: LogConfig): void {
   if (config.unknownLevel === undefined || unknownLevelReported) return
   unknownLevelReported = true
-  write(config, 'warn', 'unknown VEER_LOG_LEVEL, using info', {
-    value: config.unknownLevel,
-    allowed: LOG_LEVELS,
-  })
+  write(
+    config,
+    'warn',
+    'unknown VEER_LOG_LEVEL, using info',
+    { value: config.unknownLevel, allowed: LOG_LEVELS },
+    formatPrettyLine,
+  )
+}
+
+export function logWithPrettyFormat(
+  level: LogLevel,
+  msg: string,
+  fields: LogFields,
+  formatPretty: PrettyFormatter,
+): void {
+  const config = resolveLogConfig(process.env)
+  reportUnknownLevel(config)
+  write(config, level, msg, fields, formatPretty)
 }
 
 function log(level: LogLevel, msg: string, fields: LogFields = {}): void {
-  const config = resolveLogConfig(process.env)
-  reportUnknownLevel(config)
-  write(config, level, msg, fields)
+  logWithPrettyFormat(level, msg, fields, formatPrettyLine)
 }
 
 export interface Logger {
