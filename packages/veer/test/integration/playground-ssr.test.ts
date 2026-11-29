@@ -90,6 +90,25 @@ describe('playground SSR integration', () => {
     expect(response.status).toBe(200)
     expect(json.message).toBe('pong')
   })
+
+  it.each(['/api/ping.spec', '/api/ping.test', '/api/admin/ping.spec', '/health.spec'])(
+    'does not register the spec or test file behind %s',
+    async (path) => {
+      const response = await fetch(`http://localhost:${port}${path}`)
+      expect(response.status).toBe(404)
+    },
+  )
+
+  it('does not register files matched by server.ignore', async () => {
+    const response = await fetch(`http://localhost:${port}/api/fixtures/sample`)
+    expect(response.status).toBe(404)
+  })
+
+  it.each(['/api/specs', '/api/latest'])('keeps %s registered although its name contains spec or test', async (path) => {
+    const response = await fetch(`http://localhost:${port}${path}`)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ registered: true })
+  })
 })
 
 describe('playground runtime config injection', () => {

@@ -7,6 +7,7 @@ import { mergeConfig } from 'vite'
 import type { Plugin, PluginOption, UserConfig } from 'vite'
 import { nitro } from 'nitro/vite'
 import type { ResolvedVeerConfig } from './config'
+import { resolveServerIgnore } from './config/server-ignore'
 import { scanMiddlewares } from './middleware/scanner'
 import veer, { VEER_ENTRY_CLIENT, VEER_ENTRY_SERVER } from './plugin'
 import { scanPlugins } from './plugins/scanner'
@@ -152,6 +153,7 @@ export async function createVeerProjectSetup(cwd: string, config: ResolvedVeerCo
     nitro({
       preset: 'node-server',
       serverDir: 'server',
+      ignore: resolveServerIgnore(config.server.ignore),
       apiBaseURL: config.server.apiPrefix,
       renderer: {
         handler: join(cwd, '.veer', 'handler.mjs'),

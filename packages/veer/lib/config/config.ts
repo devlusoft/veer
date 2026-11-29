@@ -10,7 +10,8 @@ export interface LoadVeerConfigOptions {
 export type ResolvedVeerConfig = Omit<VeerConfig, 'server' | 'runtimeConfig'> & {
   server: {
     port: number
-    apiPrefix: string
+    apiPrefix: string,
+    ignore: string[]
   }
   runtimeConfig: RuntimeConfig
   runtimeConfigInput: RuntimeConfig
@@ -68,6 +69,7 @@ export async function loadVeerConfig(opts: LoadVeerConfigOptions): Promise<Resol
     server: {
       port: resolvedPort,
       apiPrefix: result.output.server.apiPrefix,
+      ignore: result.output.server.ignore
     },
     runtimeConfig,
     runtimeConfigInput,
