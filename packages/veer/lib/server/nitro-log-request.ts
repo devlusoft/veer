@@ -39,9 +39,8 @@ function classify(
   return 'api'
 }
 
-function fullPath(event: HTTPEvent): string {
-  const u = getRequestURL(event)
-  return u.pathname + u.search
+function pathOf(event: HTTPEvent): string {
+  return getRequestURL(event).pathname
 }
 
 function levelForStatus(status: number): LogLevel {
@@ -66,12 +65,12 @@ export default definePlugin((nitroApp) => {
     if (typeof startedAt !== 'number') return
 
     const durationMs = Math.round(performance.now() - startedAt)
-    const url = fullPath(event)
+    const path = pathOf(event)
     const method = methodOf(event)
     const status = res.status
     const contentType = res.headers.get('content-type')
-    const kind = classify(url, contentType, status)
-    writeRequestLog({ method, path: url, status, durationMs, kind })
+    const kind = classify(path, contentType, status)
+    writeRequestLog({ method, path, status, durationMs, kind })
   })
 
   nitroApp.hooks.hook('error', (error, ctx) => {
@@ -82,7 +81,7 @@ export default definePlugin((nitroApp) => {
     if (status < 500) return
     logger.error('request failed', {
       method: methodOf(event),
-      path: fullPath(event),
+      path: pathOf(event),
       status,
       err: error,
     })

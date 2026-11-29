@@ -178,7 +178,7 @@ describe('nitro-log-request plugin', () => {
     expect(logged[0]).toContain('PATCH')
   })
 
-  it('preserves the query string in the URL', async () => {
+  it('drops the query string from the path', async () => {
     const nitroApp = makeHooks()
     const plugin = await loadPlugin()
     plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
@@ -192,7 +192,8 @@ describe('nitro-log-request plugin', () => {
       makeEvent('/search?q=hello&page=2', 'GET', 0),
     )
 
-    expect(logged[0]).toContain('/search?q=hello&page=2')
+    expect(logged[0]).toContain('/search')
+    expect(logged[0]).not.toContain('q=hello')
   })
 
   it('skips logging when request hook did not record a start time', async () => {
