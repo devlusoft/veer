@@ -29,6 +29,7 @@ const veerConfigSchema = v.object({
         ),
         '/api',
       ),
+      ignore: v.optional(v.array(v.string()), () => []),
     }),
     {},
   ),
