@@ -1,5 +1,33 @@
 # @devlusoft/veer
 
+## 0.4.0
+
+### Minor Changes
+
+- db9c358: Ignore test files inside `server/`. Files ending in `.spec` or `.test` followed by a code extension (`.ts`, `.js`, `.mts`, `.mjs`, `.cts`, `.cjs`, `.tsx`, `.jsx`) are no longer registered as routes, middleware or plugins, in any subfolder of `server/`, in both `veer dev` and `veer build`. Before, `server/api/users.spec.ts` was served at `/api/users.spec` and the build tried to bundle what the test imports, failing when `vitest` could not be resolved. Files that only contain the word in their name, like `server/api/specs.get.ts`, are still registered.
+
+  Add `server.ignore` to `veer.config` to skip more files. It takes a list of glob patterns relative to `server/` that are added to the defaults and never replace them:
+
+      export default defineConfig({
+        server: {
+          ignore: ['**/fixtures/**'],
+        },
+      })
+
+  Loading `veer.config` fails with an error naming `server.ignore` when it is not a list of strings.
+
+- 62c4cd5: Add `logger` to `@devlusoft/veer/server` with `debug`, `info`, `warn` and `error`. Each takes a message and an optional object of fields:
+
+      import { logger } from '@devlusoft/veer/server'
+
+      logger.info('order created', { orderId: 'ord_123' })
+
+  Outside production each event is a readable, colored line. With `NODE_ENV=production`, which `veer start` sets, each event is one JSON line with `level`, `msg`, `time` (ISO 8601, UTC) and the fields at the top level, without color codes. A field named `level`, `msg` or `time` never replaces the logger's own. An `Error` inside the fields is written with its `name`, `message` and `stack`. When the fields cannot be serialized, as with a circular reference or a `BigInt`, the line is still written without them and with `logError` set to `fields could not be serialized`.
+
+  Set the minimum level with `VEER_LOG_LEVEL` (`debug`, `info`, `warn` or `error`); the default is `info`. An unknown value falls back to `info` and logs a single warning. `VEER_SILENT=true` silences the logger; `CI=true` does not.
+
+  The request log now goes through this logger. In production each request is a JSON line with `method`, `path`, `status`, `durationMs` and `kind` (`page`, `api`, `asset` or `error`), logged at `info`, at `warn` for 4xx and at `error` for 5xx. In development it keeps its colored line. `path` no longer includes the query string, so values passed in the URL are not written to the logs. A request that fails with a 5xx error also writes a `request failed` line with the error and its stack, even with `CI=true`; the request line itself stays silent in tests and CI.
+
 ## 0.3.0
 
 ### Minor Changes
