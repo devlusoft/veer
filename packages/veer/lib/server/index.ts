@@ -21,4 +21,5 @@ export {
 } from 'nitro/h3'
 
 export { default as handler } from './handler'
+export { logger, type Logger } from './logger'
 export { loadRuntimeConfig, resolveRuntimeConfig } from './config'

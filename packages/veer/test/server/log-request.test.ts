@@ -1,16 +1,17 @@
+import { stripVTControlCharacters } from 'node:util'
+import { VeerError } from '../../lib/runtime/error'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 
 describe('nitro-log-request plugin', () => {
-  let originalLog: typeof console.log
   let logged: string[]
   let savedEnv: Record<string, string | undefined>
 
   beforeEach(() => {
-    originalLog = console.log
     logged = []
-    console.log = (...args: unknown[]) => {
-      logged.push(args.map(String).join(' '))
-    }
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      logged.push(String(chunk))
+      return true
+    })
     
     savedEnv = {
       VEER_SILENT: process.env.VEER_SILENT,
@@ -18,17 +19,18 @@ describe('nitro-log-request plugin', () => {
       VITEST: process.env.VITEST,
       NODE_ENV: process.env.NODE_ENV,
       VEER_API_PREFIX: process.env.VEER_API_PREFIX,
+      VEER_LOG_LEVEL: process.env.VEER_LOG_LEVEL,
     }
     delete process.env.VEER_SILENT
     delete process.env.CI
     delete process.env.VITEST
     delete process.env.NODE_ENV
     delete process.env.VEER_API_PREFIX
+    delete process.env.VEER_LOG_LEVEL
 
   })
 
   afterEach(() => {
-    console.log = originalLog
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
@@ -176,7 +178,7 @@ describe('nitro-log-request plugin', () => {
     expect(logged[0]).toContain('PATCH')
   })
 
-  it('preserves the query string in the URL', async () => {
+  it('drops the query string from the path', async () => {
     const nitroApp = makeHooks()
     const plugin = await loadPlugin()
     plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
@@ -190,7 +192,8 @@ describe('nitro-log-request plugin', () => {
       makeEvent('/search?q=hello&page=2', 'GET', 0),
     )
 
-    expect(logged[0]).toContain('/search?q=hello&page=2')
+    expect(logged[0]).toContain('/search')
+    expect(logged[0]).not.toContain('q=hello')
   })
 
   it('skips logging when request hook did not record a start time', async () => {
@@ -207,7 +210,8 @@ describe('nitro-log-request plugin', () => {
     expect(logged).toHaveLength(0)
   })
 
-  it('logs from the error hook with method/path/500', async () => {
+  it('logs a failed request from the error hook with its error', async () => {
+    process.env.NODE_ENV = 'production'
     const nitroApp = makeHooks()
     const plugin = await loadPlugin()
     plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
@@ -217,11 +221,14 @@ describe('nitro-log-request plugin', () => {
     })
 
     expect(logged).toHaveLength(1)
-    expect(logged[0]).toContain('POST')
-    expect(logged[0]).toContain('/orders')
-    expect(logged[0]).toContain('500')
-    expect(logged[0]).toContain('error')
-    expect(logged[0]).toContain('boom')
+    expect(JSON.parse(logged[0]!)).toMatchObject({
+      level: 'error',
+      msg: 'request failed',
+      method: 'POST',
+      path: '/orders',
+      status: 500,
+      err: { name: 'Error', message: 'boom' },
+    })
   })
 
   it('skips error logging when there is no event', async () => {
@@ -270,5 +277,115 @@ describe('nitro-log-request plugin', () => {
 
     expect(logged).toHaveLength(1)
     expect(logged[0]).toContain('api')
+  })
+
+  it('writes the request as a JSON line in production', async () => {
+    process.env.NODE_ENV = 'production'
+    const nitroApp = makeHooks()
+    const plugin = await loadPlugin()
+    plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
+
+    nitroApp.fire(
+      'response',
+      new Response('{"ok":true}', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+      makeEvent('/api/orders', 'GET', performance.now() - 12),
+    )
+
+    expect(logged).toHaveLength(1)
+    const record = JSON.parse(logged[0]!)
+    expect(record).toMatchObject({
+      level: 'info',
+      msg: 'request',
+      method: 'GET',
+      path: '/api/orders',
+      status: 200,
+      kind: 'api',
+    })
+    expect(record.durationMs).toEqual(expect.any(Number))
+  })
+
+  it.each([
+    [404, 'warn'],
+    [503, 'error'],
+  ])('logs a %i response at %s level', async (status, level) => {
+    process.env.NODE_ENV = 'production'
+    const nitroApp = makeHooks()
+    const plugin = await loadPlugin()
+    plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
+
+    nitroApp.fire('response', new Response('', { status }), makeEvent('/api/orders', 'GET', 0))
+
+    expect(JSON.parse(logged[0]!).level).toBe(level)
+  })
+
+  it('keeps the colored line in development', async () => {
+    const nitroApp = makeHooks()
+    const plugin = await loadPlugin()
+    plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
+
+    nitroApp.fire('response', new Response('', { status: 200 }), makeEvent('/api/orders', 'GET', 0))
+
+    expect(logged[0]).not.toBe(stripVTControlCharacters(logged[0]!))
+  })
+
+  it.each(['CI', 'VITEST'])('writes no request line with %s=true', async (key) => {
+    process.env[key] = 'true'
+    const nitroApp = makeHooks()
+    const plugin = await loadPlugin()
+    plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
+
+    nitroApp.fire('response', new Response('', { status: 200 }), makeEvent('/api/orders', 'GET', 0))
+
+    expect(logged).toHaveLength(0)
+  })
+
+  it('still logs a failed request from the error hook with CI=true', async () => {
+    process.env.CI = 'true'
+    const nitroApp = makeHooks()
+    const plugin = await loadPlugin()
+    plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
+
+    nitroApp.fire('error', new Error('boom'), { event: makeEvent('/orders', 'POST', 0) })
+
+    expect(logged).toHaveLength(1)
+  })
+
+  it('leaves 4xx errors to the request line', async () => {
+    const nitroApp = makeHooks()
+    const plugin = await loadPlugin()
+    plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
+
+    nitroApp.fire('error', new VeerError({ statusCode: 404, statusMessage: 'Not Found' }), {
+      event: makeEvent('/orders/missing', 'GET', 0),
+    })
+
+    expect(logged).toHaveLength(0)
+  })
+
+  it('truncates very long paths in the development line', async () => {
+    const longPath = '/' + 'x'.repeat(120)
+    const nitroApp = makeHooks()
+    const plugin = await loadPlugin()
+    plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
+
+    nitroApp.fire('response', new Response('', { status: 200 }), makeEvent(longPath, 'GET', 0))
+
+    expect(logged[0]).toContain('...')
+    expect(logged[0]).not.toContain(longPath)
+  })
+
+  it('keeps the full path in the production line', async () => {
+    process.env.NODE_ENV = 'production'
+    const longPath = '/' + 'x'.repeat(120)
+    const nitroApp = makeHooks()
+    const plugin = await loadPlugin()
+    plugin(nitroApp as unknown as Parameters<typeof plugin>[0])
+
+    nitroApp.fire('response', new Response('', { status: 200 }), makeEvent(longPath, 'GET', 0))
+
+    expect(JSON.parse(logged[0]!).path).toBe(longPath)
   })
 })
