@@ -37,6 +37,15 @@ function readVeerData(html: string): unknown {
   return parse(payload)
 }
 
+function stopServer(server: ReturnType<typeof spawn> | null): void {
+  if (!server?.pid) return
+  try {
+    process.kill(-server.pid, 'SIGTERM')
+  } catch {
+    server.kill('SIGTERM')
+  }
+}
+
 describe('playground SSR integration', () => {
   let server: ReturnType<typeof spawn> | null = null
   let port: number
@@ -96,7 +105,12 @@ describe('playground SSR integration', () => {
     const html = await response.text()
     expect(response.status).toBe(404)
     expect(html).toContain('Page not found')
-    expect(readVeerData(html)).toMatchObject({ error: { statusCode: 404, statusMessage: 'Page not found' } })
+    expect(readVeerData(html)).toMatchObject({
+      error: {
+        statusCode: 404,
+        statusMessage: 'Page not found',
+      },
+    })
   })
 
   it('does not add an error to the payload of a page without errors', async () => {
@@ -128,6 +142,40 @@ describe('playground SSR integration', () => {
     const response = await fetch(`http://localhost:${port}${path}`)
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ registered: true })
+  })
+})
+
+describe('playground dev SSR integration', () => {
+  let server: ReturnType<typeof spawn> | null = null
+  let port: number
+
+  beforeAll(async () => {
+    port = 3000 + Math.floor(Math.random() * 1000)
+
+    server = spawn('pnpm', ['dev'], {
+      cwd: playgroundDir,
+      env: { ...process.env, PORT: String(port), NODE_ENV: 'development' },
+      detached: true,
+    })
+
+    await waitForPort(port, 30_000)
+  }, 60_000)
+
+  afterAll(() => {
+    stopServer(server)
+  })
+
+  it('sends the 404 error page in the SSR payload', async () => {
+    const response = await fetch(`http://localhost:${port}/no-existe`)
+    const html = await response.text()
+    expect(response.status).toBe(404)
+    expect(html).toContain('Page not found')
+    expect(readVeerData(html)).toMatchObject({
+      error: {
+        statusCode: 404,
+        statusMessage: 'Page not found',
+      },
+    })
   })
 })
 
