@@ -355,7 +355,7 @@ async function renderApp(
         ssrContext.error.statusText || ssrContext.error.message,
       )
     }
-    ssrContext.error = createError(error instanceof Error ? error : String(error))
+    ssrContext.error = createError(error instanceof Error ? error : new Error(String(error)))
     const errorApp = await createApp(ssrContext)
     return renderApp(request, ssrContext, errorApp, manifest, createApp, isDev, configScript, updateManifest)
   }
