@@ -15,6 +15,7 @@ export interface VeerErrorPayload {
   message?: string
   description?: string
   data?: unknown
+  unhandled?: boolean
 }
 
 const VEER_ERROR_KEY: InjectionKey<Ref<VeerError | null>> = Symbol('@devlusoft/veer/error')
@@ -29,6 +30,7 @@ export class VeerError extends HTTPError {
       status: payload.statusCode,
       statusText: payload.statusMessage,
       data: payload.data,
+      unhandled: payload.unhandled,
     } satisfies ErrorInput)
     this.description = payload.description
   }
@@ -40,6 +42,14 @@ export function isVeerError(err: unknown): err is VeerError {
 
 export function serializeError(err: unknown): VeerErrorPayload | null {
   if (!isVeerError(err)) return null
+
+  if (err.unhandled) {
+    return {
+      statusCode: err.status,
+      statusMessage: err.statusText,
+    }
+  }
+
   return {
     statusCode: err.status,
     statusMessage: err.statusText,
@@ -62,6 +72,7 @@ export function createError(payload: VeerErrorPayload | string | Error): VeerErr
       statusMessage: payload.statusText,
       message: payload.message,
       data: payload.data,
+      unhandled: payload.unhandled,
     })
   }
   if (payload instanceof Error) {
@@ -69,6 +80,7 @@ export function createError(payload: VeerErrorPayload | string | Error): VeerErr
       message: payload.message,
       statusMessage: 'Internal Server Error',
       statusCode: 500,
+      unhandled: true,
     })
   }
   return new VeerError(payload)
