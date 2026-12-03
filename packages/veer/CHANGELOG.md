@@ -1,5 +1,15 @@
 # @devlusoft/veer
 
+## 0.4.1
+
+### Patch Changes
+
+- 296108b: The error page rendered on the server now reaches the client. A 404 for a missing route, and any error set on `ssrContext.error` before the page starts streaming, is sent in the SSR payload with its `statusCode`, `statusMessage`, `message` and `data`, so the client hydrates `app/error.vue` instead of mounting the app. Before, the error was dropped because the server handler and the entry-server each load their own copy of the runtime, and the error was recognized with `instanceof VeerError`. A veer error is now recognized by a global brand, `Symbol.for('@devlusoft/veer/error')`, which works across copies.
+
+  Unexpected errors no longer leak their details to the client. When `createError` wraps an `Error` that is not an HTTP error, or the server render fails with a value that is not an `Error`, the error is marked as `unhandled` and the payload only carries `statusCode` 500 and `statusMessage` `Internal Server Error`; the original message stays in the server logs. `VeerErrorPayload` accepts `unhandled`, and errors that h3 marks as unhandled keep that mark.
+
+- f3cf0e5: An error thrown synchronously in a page's `setup` during SSR (`showError`, `createError` or a plain `throw`) now produces the error page. `VeerRoot` records the error it captures as the request's error, and when the server handler finds that error before it starts responding, it drops the page render and responds with the error's `statusCode` (500 when it has none) and the HTML of `app/error.vue`, with the error in the SSR payload so the client hydrates it. Before, the server responded 200 with the page and the client switched to `app/error.vue` after mounting. Errors thrown after an `await` in an async `setup` are not covered yet.
+
 ## 0.4.0
 
 ### Minor Changes
