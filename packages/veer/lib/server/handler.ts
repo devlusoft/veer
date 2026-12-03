@@ -218,6 +218,7 @@ async function renderApp(
       : loadRenderDependenciesProd()
 
     const encoder = new TextEncoder()
+    const isRenderingErrorPage = Boolean(ssrContext.error)
     const vueStream = renderToWebStream(app, ssrContext as VueSSRContext)
     const reader = vueStream.getReader()
 
@@ -232,6 +233,13 @@ async function renderApp(
       reader.cancel().catch(() => {
       })
       return ssrContext._renderResponse
+    }
+
+    if (ssrContext.error && !isRenderingErrorPage) {
+      reader.cancel().catch(() => {
+      })
+      const errorApp = await createApp(ssrContext)
+      return renderApp(request, ssrContext, errorApp, manifest, createApp, isDev, configScript, updateManifest)
     }
 
     if (updateManifest) {

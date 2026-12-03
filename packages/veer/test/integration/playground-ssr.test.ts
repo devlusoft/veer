@@ -37,6 +37,12 @@ function readVeerData(html: string): unknown {
   return parse(payload)
 }
 
+function expectSetupErrorPage(html: string): void {
+  expect(html).toContain('Go home')
+  expect(html).not.toContain('Unreachable')
+  expect(readVeerData(html)).not.toHaveProperty('error.stack')
+}
+
 function stopServer(server: ReturnType<typeof spawn> | null): void {
   if (!server?.pid) return
   try {
@@ -113,6 +119,35 @@ describe('playground SSR integration', () => {
     })
   })
 
+  it('responds with the status and error page of a showError in page setup', async () => {
+    const response = await fetch(`http://localhost:${port}/server-error`)
+    const html = await response.text()
+    expect(response.status).toBe(500)
+    expectSetupErrorPage(html)
+    expect(readVeerData(html)).toMatchObject({
+      error: {
+        statusCode: 500,
+        statusMessage: 'Server Error',
+        message: 'Payment provider rejected the order',
+        data: { orderId: 7 },
+      },
+    })
+  })
+
+  it('responds 500 with the error page when page setup throws', async () => {
+    const response = await fetch(`http://localhost:${port}/server-crash`)
+    const html = await response.text()
+    expect(response.status).toBe(500)
+    expectSetupErrorPage(html)
+    expect(html).not.toContain('boom')
+    expect(readVeerData(html)).toMatchObject({
+      error: {
+        statusCode: 500,
+        statusMessage: 'Internal Server Error',
+      },
+    })
+  })
+
   it('does not add an error to the payload of a page without errors', async () => {
     const response = await fetch(`http://localhost:${port}/state`, { headers: { Cookie: 'session=demo123' } })
     expect(readVeerData(await response.text())).not.toHaveProperty('error')
@@ -174,6 +209,35 @@ describe('playground dev SSR integration', () => {
       error: {
         statusCode: 404,
         statusMessage: 'Page not found',
+      },
+    })
+  })
+
+  it('responds with the status and error page of a showError in page setup', async () => {
+    const response = await fetch(`http://localhost:${port}/server-error`)
+    const html = await response.text()
+    expect(response.status).toBe(500)
+    expectSetupErrorPage(html)
+    expect(readVeerData(html)).toMatchObject({
+      error: {
+        statusCode: 500,
+        statusMessage: 'Server Error',
+        message: 'Payment provider rejected the order',
+        data: { orderId: 7 },
+      },
+    })
+  })
+
+  it('responds 500 with the error page when page setup throws', async () => {
+    const response = await fetch(`http://localhost:${port}/server-crash`)
+    const html = await response.text()
+    expect(response.status).toBe(500)
+    expectSetupErrorPage(html)
+    expect(html).not.toContain('boom')
+    expect(readVeerData(html)).toMatchObject({
+      error: {
+        statusCode: 500,
+        statusMessage: 'Internal Server Error',
       },
     })
   })
