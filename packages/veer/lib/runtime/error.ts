@@ -1,4 +1,11 @@
-import { getCurrentInstance, inject, provide, ref, type App, type InjectionKey, type Ref } from 'vue'
+import {
+  getCurrentInstance,
+  inject,
+  ref,
+  type App,
+  type InjectionKey,
+  type Ref,
+} from 'vue'
 import { useRouter } from 'vue-router'
 import { HTTPError, type ErrorInput } from 'nitro/h3'
 
@@ -11,9 +18,11 @@ export interface VeerErrorPayload {
 }
 
 const VEER_ERROR_KEY: InjectionKey<Ref<VeerError | null>> = Symbol('@devlusoft/veer/error')
+const VEER_ERROR_BRAND: unique symbol = Symbol.for('@devlusoft/veer/error')
 
 export class VeerError extends HTTPError {
   readonly description?: string
+  readonly [VEER_ERROR_BRAND] = true
 
   constructor(payload: VeerErrorPayload = {}) {
     super(payload.message ?? payload.statusMessage ?? 'An error occurred', {
@@ -26,7 +35,7 @@ export class VeerError extends HTTPError {
 }
 
 export function isVeerError(err: unknown): err is VeerError {
-  return err instanceof VeerError
+  return typeof err === 'object' && err !== null && VEER_ERROR_BRAND in err && err[VEER_ERROR_BRAND] === true
 }
 
 export function serializeError(err: unknown): VeerErrorPayload | null {
