@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
+import { parse } from 'devalue'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const playgroundDir = resolve(__dirname, '../../../../playground')
@@ -26,8 +27,14 @@ function waitForPort(port: number, timeout = 15000): Promise<void> {
       }
       setTimeout(tryConnect, 200)
     }
-    tryConnect()
+    void tryConnect()
   })
+}
+
+function readVeerData(html: string): unknown {
+  const payload = html.match(/<script[^>]*\bid="__VEER_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1]
+  if (payload === undefined) throw new Error('__VEER_DATA__ not found in the HTML')
+  return parse(payload)
 }
 
 describe('playground SSR integration', () => {
@@ -82,6 +89,19 @@ describe('playground SSR integration', () => {
     expect(html).toContain('Session cookie: demo123')
     expect(html).toMatch(/<script(?=[^>]*\bid="__VEER_DATA__")(?=[^>]*\btype="application\/json")[^>]*>/)
     expect(html).toContain('window.__VEER__')
+  })
+
+  it('sends the 404 error page in the SSR payload', async () => {
+    const response = await fetch(`http://localhost:${port}/no-existe`)
+    const html = await response.text()
+    expect(response.status).toBe(404)
+    expect(html).toContain('Page not found')
+    expect(readVeerData(html)).toMatchObject({ error: { statusCode: 404, statusMessage: 'Page not found' } })
+  })
+
+  it('does not add an error to the payload of a page without errors', async () => {
+    const response = await fetch(`http://localhost:${port}/state`, { headers: { Cookie: 'session=demo123' } })
+    expect(readVeerData(await response.text())).not.toHaveProperty('error')
   })
 
   it('serves API routes through nitro', async () => {
