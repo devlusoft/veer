@@ -1,6 +1,16 @@
-import { defineComponent, h, onErrorCaptured, Suspense, type Component, type PropType } from 'vue'
+import {
+  defineComponent,
+  h,
+  inject,
+  onErrorCaptured,
+  ssrContextKey,
+  Suspense,
+  type Component,
+  type PropType,
+} from 'vue'
 import { useHead } from '@unhead/vue'
 import { createError, useError } from '../runtime'
+import type { VeerSSRContext } from '../types/ssr-context'
 
 export const VeerRoot = defineComponent({
   name: 'VeerRoot',
@@ -24,10 +34,12 @@ export const VeerRoot = defineComponent({
     })
 
     const error = useError()
+    const ssrContext = inject<VeerSSRContext | null>(ssrContextKey, null)
 
     onErrorCaptured((err) => {
       console.error('[veer] captured error:', err)
       error.value = createError(err instanceof Error ? err : String(err))
+      if (ssrContext) ssrContext.error = error.value
       return false
     })
 
