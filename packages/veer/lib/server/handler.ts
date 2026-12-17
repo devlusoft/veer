@@ -24,6 +24,7 @@ import { createError, serializeError } from '../runtime'
 import { getPublicRuntimeConfig, type RuntimeConfig } from '../config/runtime-config'
 import { loadRuntimeConfig } from './config.js'
 import { setupRuntimeEnv } from '../config'
+import { runWithSSRContext } from './request-context'
 import type { VeerSSRContext } from '../types/ssr-context'
 
 await setupRuntimeEnv(process.cwd())
@@ -369,6 +370,38 @@ async function renderApp(
   }
 }
 
+async function handleRequest(
+  request: Request,
+  ssrContext: VeerSSRContext,
+  isDev: boolean,
+  configScript: string,
+): Promise<Response> {
+  try {
+    if (isDev) {
+      const options = loadOptions()
+      if (!options) {
+        return new Response(
+          `[veer] Could not read ${SOCKET_STATE_FILE}; the vite-node plugin is missing or failed to start.`,
+          {status: 500},
+        )
+      }
+
+      const {app, manifest, createApp, client} = await loadAppAndManifestDev(options, ssrContext)
+      try {
+        return await renderApp(request, ssrContext, app, manifest, createApp, true, configScript, async () => (await client.manifest() as RendererManifest | null) ?? null)
+      } finally {
+        await client.close()
+      }
+    }
+
+    const {app, manifest, createApp} = await loadAppAndManifestProd(ssrContext)
+    return await renderApp(request, ssrContext, app, manifest, createApp, false, configScript)
+  } catch (error) {
+    console.error('[veer] handler error', error)
+    return renderErrorResponse(500, error instanceof Error ? error.message : String(error))
+  }
+}
+
 export function createHandler(runtimeConfigInput: RuntimeConfig) {
   return async function handler(request: Request): Promise<Response> {
     const isDev = process.env.VEER_DEV === 'true'
@@ -389,40 +422,7 @@ export function createHandler(runtimeConfigInput: RuntimeConfig) {
       }
     } as unknown as VeerSSRContext
 
-    try {
-      if (isDev) {
-        const options = loadOptions()
-        if (!options) {
-          return new Response(
-            `[veer] Could not read ${SOCKET_STATE_FILE}; the vite-node plugin is missing or failed to start.`,
-            {status: 500},
-          )
-        }
-
-        const {app, manifest, createApp, client} = await loadAppAndManifestDev(options, ssrContext)
-        try {
-          ;(globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__ = ssrContext
-          try {
-            return await renderApp(request, ssrContext, app, manifest, createApp, true, configScript, async () => (await client.manifest() as RendererManifest | null) ?? null)
-          } finally {
-            delete (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
-          }
-        } finally {
-          await client.close()
-        }
-      }
-
-      const {app, manifest, createApp} = await loadAppAndManifestProd(ssrContext)
-      ;(globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__ = ssrContext
-      try {
-        return await renderApp(request, ssrContext, app, manifest, createApp, false, configScript)
-      } finally {
-        delete (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
-      }
-    } catch (error) {
-      console.error('[veer] handler error', error)
-      return renderErrorResponse(500, error instanceof Error ? error.message : String(error))
-    }
+    return runWithSSRContext(ssrContext, () => handleRequest(request, ssrContext, isDev, configScript))
   }
 }
 

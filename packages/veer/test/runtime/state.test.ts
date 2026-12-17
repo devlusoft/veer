@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach } from 'vitest'
 import { createSSRApp, defineComponent } from 'vue'
 import {
   clearVeerState,
@@ -19,6 +19,7 @@ function makeApp(initial?: Record<string, unknown>) {
     modules: new Set<string>(),
     payload: {},
     pending: new Map(),
+    runtimeConfig: {public: {}},
     async awaitAll() {
       if (this.pending.size === 0) return
       await Promise.allSettled(this.pending.values())
@@ -32,13 +33,8 @@ function makeApp(initial?: Record<string, unknown>) {
     ssrContext,
     state,
   })
-  ;(globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__ = ssrContext
   return { app, state, veerApp, ssrContext }
 }
-
-afterEach(() => {
-  delete (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
-})
 
 describe('createVeerState', () => {
   it('creates refs from initial values', () => {
@@ -96,7 +92,6 @@ describe('useState (async context)', () => {
   })
 
   it('throws a clear error when called outside any context', () => {
-    delete (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
     expect(tryUseVeerApp()).toBeNull()
     clearVeerState()
 

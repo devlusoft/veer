@@ -42,13 +42,8 @@ function setupServerContext(opts: { withRequest?: boolean; requestUrl?: string }
     ssrContext,
     state: createVeerState(),
   })
-  ;(globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__ = ssrContext
   return { app, ctx: ssrContext, veerApp }
 }
-
-afterEach(() => {
-  delete (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
-})
 
 describe('useFetch', () => {
   beforeEach(() => {

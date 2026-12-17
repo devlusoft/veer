@@ -5,6 +5,7 @@ import type { Router } from 'vue-router'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import { createVeerApp, createVeerState, defineVeerPlugin, runPlugins, useVeerApp } from '../../lib'
 import type { VeerPlugin } from '../../lib'
+import { runWithSSRContext } from '../../lib/server/request-context'
 import type { VeerSSRContext } from '../../lib/types/ssr-context'
 
 function createTestApp(): { app: App; router: Router } {
@@ -87,14 +88,15 @@ describe('runPlugins', () => {
   })
 })
 
-describe('useVeerApp in async contexts (Nuxt-style fallback)', () => {
-  it('falls back to VeerSSRContext.veerApp when there is no Vue context', async () => {
+describe('useVeerApp in async contexts', () => {
+  it('falls back to the veerApp of the request in flight when there is no Vue context', async () => {
     const { app, router } = createTestApp()
     const ssrContext: VeerSSRContext = {
       url: '/',
       modules: new Set<string>(),
       payload: {},
       pending: new Map(),
+      runtimeConfig: { public: {} },
       async awaitAll() {
         if (this.pending.size === 0) return
         await Promise.allSettled(this.pending.values())
@@ -108,12 +110,12 @@ describe('useVeerApp in async contexts (Nuxt-style fallback)', () => {
       state: createVeerState(),
     })
     ssrContext.veerApp = veerApp
-    ;(globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__ = ssrContext
 
-    await Promise.resolve()
-    const resolved = useVeerApp()
+    const resolved = await runWithSSRContext(ssrContext, async () => {
+      await Promise.resolve()
+      return useVeerApp()
+    })
 
     expect(resolved).toBe(veerApp)
-    delete (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
   })
 })

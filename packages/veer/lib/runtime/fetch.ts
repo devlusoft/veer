@@ -10,8 +10,8 @@ import {
   type FetchRequest,
 } from 'ofetch'
 import { toValue } from 'vue'
+import { getSSRContext } from './app-context'
 import { useBaseURL } from './base-url'
-import { VeerSSRContext } from '../types/ssr-context'
 
 export function resolveBaseURL(explicit?: unknown): string {
   const v = explicit !== undefined ? toValue(explicit) as string | undefined : undefined
@@ -20,10 +20,10 @@ export function resolveBaseURL(explicit?: unknown): string {
     return window.location?.origin ?? ''
   }
 
-  const ssrContext = (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
-  if (ssrContext?.request) {
+  const request = getSSRContext()?.request
+  if (request) {
     try {
-      return new URL(ssrContext.request.url).origin
+      return new URL(request.url).origin
     } catch {
     }
   }
@@ -45,8 +45,7 @@ const FORWARDED_SSR_HEADERS = ['cookie', 'authorization'] as const
 
 function getForwardedSSRHeaders(): Record<string, string> {
   if (typeof window !== 'undefined') return {}
-  const ssrContext = (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
-  const request = ssrContext?.request
+  const request = getSSRContext()?.request
   if (!request) return {}
   const forwarded: Record<string, string> = {}
   for (const key of FORWARDED_SSR_HEADERS) {
