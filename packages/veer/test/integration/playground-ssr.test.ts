@@ -37,6 +37,10 @@ function readVeerData(html: string): unknown {
   return parse(payload)
 }
 
+function credentialsOf(person: string): { cookie: string; authorization: string } {
+  return { cookie: `session=${person}`, authorization: `Bearer token-${person}` }
+}
+
 function expectSetupErrorPage(html: string): void {
   expect(html).toContain('Go home')
   expect(html).not.toContain('Unreachable')
@@ -67,7 +71,13 @@ describe('playground SSR integration', () => {
 
     server = spawn('node', ['.output/server/index.mjs'], {
       cwd: playgroundDir,
-      env: { ...process.env, PORT: String(port), VEER_DEV: 'false', NODE_ENV: 'production' },
+      env: {
+        ...process.env,
+        PORT: String(port),
+        VEER_DEV: 'false',
+        NODE_ENV: 'production',
+        VEER_BASE_URL: `http://localhost:${port}`,
+      },
       detached: true,
     })
 
@@ -152,6 +162,61 @@ describe('playground SSR integration', () => {
     const response = await fetch(`http://localhost:${port}/state`, { headers: { Cookie: 'session=demo123' } })
     expect(readVeerData(await response.text())).not.toHaveProperty('error')
   })
+
+  it('keeps each of 60 concurrent pages on its own credentials and sends none from a server/api handler', async () => {
+    const [outcomes, relayed] = await Promise.all([
+      Promise.allSettled(
+        Array.from({ length: 60 }, async (_, index) => {
+          const [person, other] = index % 2 === 0 ? (['lucia', 'marco'] as const) : (['marco', 'lucia'] as const)
+          const response = await fetch(`http://localhost:${port}/request-isolation?person=${person}`, {
+            headers: credentialsOf(person),
+            signal: AbortSignal.timeout(20_000),
+          })
+          return { person, other, status: response.status, html: await response.text() }
+        }),
+      ),
+      Promise.all(
+        Array.from({ length: 20 }, async () => {
+          const response = await fetch(`http://localhost:${port}/api/relay`, {
+            headers: credentialsOf('lucia'),
+            signal: AbortSignal.timeout(20_000),
+          })
+          return response.json()
+        }),
+      ),
+    ])
+
+    expect(relayed).toEqual(Array.from({ length: 20 }, () => ({ cookie: null, authorization: null })))
+
+    const unanswered = outcomes.flatMap((outcome, index) =>
+      outcome.status === 'rejected' ? [`request ${index}: ${String(outcome.reason)}`] : [],
+    )
+    expect(unanswered, `${unanswered.length} of ${outcomes.length} requests did not complete`).toEqual([])
+
+    const responses = outcomes.flatMap((outcome) => (outcome.status === 'fulfilled' ? [outcome.value] : []))
+    for (const { person, other, status, html } of responses) {
+      const credentials = credentialsOf(person)
+      expect(status).toBe(200)
+      expect(readVeerData(html)).toMatchObject({
+        state: {
+          'isolation:middleware': credentials,
+          'isolation:plugin': {
+            owner: person,
+            session: person,
+            cookieHeader: credentials.cookie,
+            person,
+            forwarded: credentials,
+          },
+        },
+        data: {
+          'isolation:async': { first: credentials, second: credentials },
+          'isolation:plugin-fetch': credentials,
+        },
+      })
+      expect(html).not.toContain(`session=${other}`)
+      expect(html).not.toContain(`token-${other}`)
+    }
+  }, 30_000)
 
   it('serves API routes through nitro', async () => {
     const response = await fetch(`http://localhost:${port}/api/ping`)

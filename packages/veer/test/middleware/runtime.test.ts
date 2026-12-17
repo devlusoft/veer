@@ -1,6 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import { createSSRApp, defineComponent } from 'vue'
-import type { VeerSSRContext } from '../../lib/types/ssr-context'
 import {
   clearVeerState,
   createVeerApp,
@@ -198,12 +197,10 @@ describe('abortNavigation', () => {
 
 describe('runWithVeerApp (middleware context)', () => {
   beforeEach(() => {
-    delete (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
     clearVeerState()
   })
 
   afterEach(() => {
-    delete (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
     clearVeerState()
   })
 

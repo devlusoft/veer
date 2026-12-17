@@ -8,11 +8,10 @@ import {
   type Ref,
   type WatchSource,
 } from 'vue'
-import {
-  $fetch,
-  type FetchContext,
-  type FetchOptions,
-  type FetchResponse,
+import type {
+  FetchContext,
+  FetchOptions,
+  FetchResponse,
 } from 'ofetch'
 import {
   useAsyncData,
@@ -20,7 +19,7 @@ import {
   type UseAsyncDataReturn,
 } from './use-async-data'
 import { readHydratedKey } from './async-data-payload'
-import { resolveBaseURL } from './fetch'
+import { $fetch, resolveBaseURL } from './fetch'
 import { getSSRContext } from './app-context'
 import type { VeerApp } from '../plugins/runtime'
 

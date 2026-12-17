@@ -1,8 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { $fetch as ofetch$fetch, createFetch as ofetchCreateFetch, FetchError, type FetchOptions } from 'ofetch'
+import { createSSRApp, defineComponent } from 'vue'
+import { provideBaseURL, resetBaseURLCache } from '../../lib/runtime/base-url'
 import { $fetch, createFetch, FetchError as VeerFetchError } from '../../lib/runtime/fetch'
+import { runWithSSRContext } from '../../lib/server/request-context'
+import type { VeerSSRContext } from '../../lib/types/ssr-context'
 
 let fetchMock: ReturnType<typeof vi.fn>
+
+function ssrContextOf(request: Request): VeerSSRContext {
+  return { request } as VeerSSRContext
+}
+
+function requestWithSession(url: string): Request {
+  return new Request(url, { headers: { cookie: 'sid=abc123', authorization: 'Bearer xyz' } })
+}
+
+function sentHeaders(): Headers {
+  const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+  return new Headers(init.headers as HeadersInit)
+}
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers)
@@ -26,6 +43,7 @@ describe('veer $fetch wrapper', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    resetBaseURLCache()
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
@@ -95,10 +113,9 @@ describe('veer $fetch wrapper', () => {
         'user-agent': 'Mozilla/5.0',
       },
     })
-    ;(globalThis as Record<string, unknown>).__VEER_SSR_CONTEXT__ = { request: ssrRequest }
     fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
 
-    await $fetch('/api/me')
+    await runWithSSRContext(ssrContextOf(ssrRequest), () => $fetch('/api/me'))
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     const outgoingHeaders = init.headers instanceof Headers ? init.headers : new Headers(init.headers as HeadersInit)
@@ -106,7 +123,140 @@ describe('veer $fetch wrapper', () => {
     expect(outgoingHeaders.get('authorization')).toBe('Bearer xyz')
     expect(outgoingHeaders.get('host')).toBeNull()
     expect(outgoingHeaders.get('user-agent')).toBeNull()
-    delete (globalThis as Record<string, unknown>).__VEER_SSR_CONTEXT__
+  })
+
+  it('forwards the credentials to an absolute URL on the origin of its own request', async () => {
+    delete (globalThis as Record<string, unknown>).window
+    hadWindow = false
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+    await runWithSSRContext(
+      ssrContextOf(requestWithSession('https://app.example.com/original')),
+      () => $fetch('https://app.example.com/api/me'),
+    )
+
+    expect(sentHeaders().get('cookie')).toBe('sid=abc123')
+    expect(sentHeaders().get('authorization')).toBe('Bearer xyz')
+  })
+
+  it('does not forward the credentials to an absolute URL on another host', async () => {
+    delete (globalThis as Record<string, unknown>).window
+    hadWindow = false
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+    await runWithSSRContext(
+      ssrContextOf(requestWithSession('https://app.example.com/original')),
+      () => $fetch('https://coreapi.example.com/v1/users'),
+    )
+
+    expect(sentHeaders().get('cookie')).toBeNull()
+    expect(sentHeaders().get('authorization')).toBeNull()
+  })
+
+  it('does not forward the credentials when an explicit baseURL points to another host', async () => {
+    delete (globalThis as Record<string, unknown>).window
+    hadWindow = false
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+    await runWithSSRContext(
+      ssrContextOf(requestWithSession('https://app.example.com/original')),
+      () => $fetch('/v1/users', { baseURL: 'https://coreapi.example.com' }),
+    )
+
+    expect(sentHeaders().get('cookie')).toBeNull()
+    expect(sentHeaders().get('authorization')).toBeNull()
+  })
+
+  it('does not forward the credentials to a protocol-relative URL on another host', async () => {
+    delete (globalThis as Record<string, unknown>).window
+    hadWindow = false
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+    await runWithSSRContext(
+      ssrContextOf(requestWithSession('https://app.example.com/original')),
+      () => $fetch('//coreapi.example.com/v1/users'),
+    )
+
+    expect(sentHeaders().get('cookie')).toBeNull()
+  })
+
+  it('forwards the credentials when an explicit baseURL is the origin of its own request', async () => {
+    delete (globalThis as Record<string, unknown>).window
+    hadWindow = false
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+    await runWithSSRContext(
+      ssrContextOf(requestWithSession('https://app.example.com/original')),
+      () => $fetch('/api/me', { baseURL: 'https://app.example.com' }),
+    )
+
+    expect(sentHeaders().get('cookie')).toBe('sid=abc123')
+  })
+
+  it('forwards the credentials to the base URL the app provides', async () => {
+    delete (globalThis as Record<string, unknown>).window
+    hadWindow = false
+    provideBaseURL(createSSRApp(defineComponent({ render: () => null })), 'https://edge.example.com')
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+    await runWithSSRContext(
+      ssrContextOf(requestWithSession('https://app.example.com/original')),
+      () => $fetch('https://edge.example.com/api/me'),
+    )
+
+    expect(sentHeaders().get('cookie')).toBe('sid=abc123')
+  })
+
+  it.each([
+    ['URL', (href: string) => new URL(href)],
+    ['Request', (href: string) => new Request(href)],
+  ])('decides by the origin of a %s object', async (_kind, toTarget) => {
+    delete (globalThis as Record<string, unknown>).window
+    hadWindow = false
+    fetchMock.mockImplementation(async () => jsonResponse({ ok: true }))
+
+    await runWithSSRContext(
+      ssrContextOf(requestWithSession('https://app.example.com/original')),
+      async () => {
+        await $fetch(toTarget('https://app.example.com/api/me') as never)
+        await $fetch(toTarget('https://coreapi.example.com/v1/users') as never)
+      },
+    )
+
+    const [ownCall, foreignCall] = fetchMock.mock.calls as [unknown, RequestInit][]
+    expect(new Headers(ownCall?.[1]?.headers).get('cookie')).toBe('sid=abc123')
+    expect(new Headers(foreignCall?.[1]?.headers).get('cookie')).toBeNull()
+  })
+
+  it('does not forward the credentials of a request in flight to a $fetch made outside of it', async () => {
+    delete (globalThis as Record<string, unknown>).window
+    hadWindow = false
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+    let finishRequest!: () => void
+    const requestInFlight = runWithSSRContext(
+      ssrContextOf(requestWithSession('https://app.example.com/original')),
+      () => new Promise<void>((resolve) => { finishRequest = resolve }),
+    )
+
+    await $fetch('/api/me')
+
+    finishRequest()
+    await requestInFlight
+    expect(sentHeaders().get('cookie')).toBeNull()
+    expect(sentHeaders().get('authorization')).toBeNull()
+  })
+
+  it('does not forward any header when there is no request in flight', async () => {
+    delete (globalThis as Record<string, unknown>).window
+    hadWindow = false
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+    await $fetch('/api/me')
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const outgoingHeaders = new Headers(init.headers as HeadersInit)
+    expect(outgoingHeaders.get('cookie')).toBeNull()
+    expect(outgoingHeaders.get('authorization')).toBeNull()
   })
 
   it('does not forward SSR headers on the client (browser handles cookies)', async () => {
@@ -117,15 +267,13 @@ describe('veer $fetch wrapper', () => {
     const ssrRequest = new Request('https://app.example.com/original', {
       headers: { cookie: 'sid=should-not-leak' },
     })
-    ;(globalThis as Record<string, unknown>).__VEER_SSR_CONTEXT__ = { request: ssrRequest }
     fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
 
-    await $fetch('/api/me')
+    await runWithSSRContext(ssrContextOf(ssrRequest), () => $fetch('/api/me'))
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     const outgoingHeaders = init.headers instanceof Headers ? init.headers : new Headers(init.headers as HeadersInit)
     expect(outgoingHeaders.get('cookie')).toBeNull()
-    delete (globalThis as Record<string, unknown>).__VEER_SSR_CONTEXT__
   })
 
   it('user-supplied headers win over forwarded ones', async () => {
@@ -134,15 +282,16 @@ describe('veer $fetch wrapper', () => {
     const ssrRequest = new Request('https://app.example.com/original', {
       headers: { cookie: 'sid=forwarded' },
     })
-    ;(globalThis as Record<string, unknown>).__VEER_SSR_CONTEXT__ = { request: ssrRequest }
     fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
 
-    await $fetch('/api/me', { headers: { cookie: 'sid=override' } })
+    await runWithSSRContext(
+      ssrContextOf(ssrRequest),
+      () => $fetch('/api/me', { headers: { cookie: 'sid=override' } }),
+    )
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     const outgoingHeaders = init.headers instanceof Headers ? init.headers : new Headers(init.headers as HeadersInit)
     expect(outgoingHeaders.get('cookie')).toBe('sid=override')
-    delete (globalThis as Record<string, unknown>).__VEER_SSR_CONTEXT__
   })
 })
 

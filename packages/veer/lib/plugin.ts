@@ -211,7 +211,6 @@ import { VeerPage, VeerLoadingIndicator } from '@devlusoft/veer'
 ${SERVER_MIDDLEWARE_CHAIN_LOGIC}
 
 async function createApp(ssrContext) {
-  ;(globalThis as { __VEER_SSR_CONTEXT__?: typeof ssrContext }).__VEER_SSR_CONTEXT__ = ssrContext
   const runtimeConfig = ssrContext.runtimeConfig
   const app = createSSRApp(VeerRoot, { app: App, errorComponent: ErrorComponent })
   app.component('ClientOnly', ClientOnly)

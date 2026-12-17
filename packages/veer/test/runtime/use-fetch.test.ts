@@ -4,6 +4,7 @@ import { createSSRApp, defineComponent, effectScope, nextTick, ref } from 'vue'
 import { useFetch } from '../../lib'
 import { createVeerApp, createVeerState, provideBaseURL } from '../../lib'
 import { resetBaseURLCache } from '../../lib'
+import { runWithSSRContext } from '../../lib/server/request-context'
 import type { VeerSSRContext } from '../../lib/types/ssr-context'
 import { setHydratedPayload } from '../../lib'
 
@@ -19,7 +20,9 @@ function mockResponseOnce(response: Response): void {
   fetchMock.mockResolvedValueOnce(response.clone())
 }
 
-function setupServerContext(opts: { withRequest?: boolean; requestUrl?: string } = {}) {
+function setupServerContext(
+  opts: { withRequest?: boolean; requestUrl?: string; requestHeaders?: HeadersInit } = {},
+) {
   const app = createSSRApp(defineComponent({ render: () => null }))
   const ssrContext: VeerSSRContext = {
     url: '/',
@@ -33,7 +36,7 @@ function setupServerContext(opts: { withRequest?: boolean; requestUrl?: string }
     },
   }
   if (opts.withRequest !== false) {
-    ssrContext.request = new Request(opts.requestUrl ?? 'http://localhost/')
+    ssrContext.request = new Request(opts.requestUrl ?? 'http://localhost/', { headers: opts.requestHeaders })
   }
   const veerApp = createVeerApp({
     vueApp: app,
@@ -42,13 +45,8 @@ function setupServerContext(opts: { withRequest?: boolean; requestUrl?: string }
     ssrContext,
     state: createVeerState(),
   })
-  ;(globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__ = ssrContext
   return { app, ctx: ssrContext, veerApp }
 }
-
-afterEach(() => {
-  delete (globalThis as { __VEER_SSR_CONTEXT__?: VeerSSRContext }).__VEER_SSR_CONTEXT__
-})
 
 describe('useFetch', () => {
   beforeEach(() => {
@@ -409,6 +407,71 @@ describe('useFetch', () => {
 
       const [url] = fetchMock.mock.calls[0] as [string]
       expect(url).toBe('https://override.example.com/api/me')
+    })
+  })
+
+  describe('forwarded request headers', () => {
+    const requestHeaders = { cookie: 'session=lucia', authorization: 'Bearer token-lucia' }
+
+    function outgoingHeaders(call: number): Headers {
+      const [, init] = fetchMock.mock.calls[call] as [string, RequestInit]
+      return new Headers(init.headers)
+    }
+
+    it('sends the cookie and authorization of its own request', async () => {
+      const { ctx, app } = setupServerContext({ requestHeaders })
+      mockResponseOnce(jsonResponse({ ok: true }))
+
+      await app.runWithContext(async () => {
+        useFetch('/api/me', { key: 'own-session' })
+        await ctx.awaitAll()
+      })
+
+      expect(outgoingHeaders(0).get('cookie')).toBe('session=lucia')
+      expect(outgoingHeaders(0).get('authorization')).toBe('Bearer token-lucia')
+    })
+
+    it('lets explicit headers win over the forwarded ones', async () => {
+      const { ctx, app } = setupServerContext({ requestHeaders })
+      mockResponseOnce(jsonResponse({ ok: true }))
+
+      await app.runWithContext(async () => {
+        useFetch('/api/me', { key: 'explicit-cookie', headers: { cookie: 'session=service' } })
+        await ctx.awaitAll()
+      })
+
+      expect(outgoingHeaders(0).get('cookie')).toBe('session=service')
+      expect(outgoingHeaders(0).get('authorization')).toBe('Bearer token-lucia')
+    })
+
+    it('does not send the credentials when the baseURL points to another host', async () => {
+      const { ctx, app } = setupServerContext({ requestHeaders })
+      mockResponseOnce(jsonResponse({ ok: true }))
+
+      await app.runWithContext(async () => {
+        useFetch('/v1/users', { key: 'external-api', baseURL: 'https://coreapi.example.com' })
+        await ctx.awaitAll()
+      })
+
+      expect(outgoingHeaders(0).get('cookie')).toBeNull()
+      expect(outgoingHeaders(0).get('authorization')).toBeNull()
+    })
+
+    it('sends the cookie of its own request when the handler retries after an await', async () => {
+      const { ctx, app } = setupServerContext({ requestHeaders })
+      mockResponseOnce(jsonResponse({}, { status: 500 }))
+      mockResponseOnce(jsonResponse({ ok: true }))
+
+      await runWithSSRContext(ctx, () =>
+        app.runWithContext(async () => {
+          useFetch('/api/me', { key: 'retried', retryCount: 1, retryDelayMs: 5 })
+          await ctx.awaitAll()
+        }),
+      )
+
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(outgoingHeaders(1).get('cookie')).toBe('session=lucia')
+      expect(outgoingHeaders(1).get('authorization')).toBe('Bearer token-lucia')
     })
   })
 })
