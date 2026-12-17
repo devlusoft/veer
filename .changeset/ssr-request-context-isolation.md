@@ -1,5 +1,5 @@
 ---
-"@devlusoft/veer": patch
+"@devlusoft/veer": minor
 ---
 
 `useFetch` now forwards the `cookie` and `authorization` of its own request on the server, and `$fetch` and `useFetch` forward them only to the app itself: a relative URL, or an origin equal to the request's, to `VEER_BASE_URL` or to the app's base URL. A request to another host, including one set through `baseURL`, no longer carries the user's credentials.
