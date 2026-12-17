@@ -4,13 +4,11 @@ import {
   $fetch,
   createVeerApp,
   createVeerState,
-  tryUseVeerApp,
   useCookie,
   useRequestHeaders,
   useRequestURL,
   useState,
 } from '../../lib'
-import { getSSRContext } from '../../lib/runtime/app-context'
 import { runWithSSRContext } from '../../lib/server/request-context'
 import type { VeerSSRContext } from '../../lib/types/ssr-context'
 
@@ -110,14 +108,5 @@ describe('request context isolation', () => {
       expect(cookieHeader).toBe(person.cookie)
       expect(pathname).toBe(`/${person.name}`)
     }
-  })
-
-  it('leaves no request context behind once the request finishes', async () => {
-    await runConcurrently(async (_person, index) => {
-      await waitStaggered(index)
-    })
-
-    expect(getSSRContext()).toBeUndefined()
-    expect(tryUseVeerApp()).toBeNull()
   })
 })

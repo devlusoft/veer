@@ -43,10 +43,34 @@ function isAbsoluteHttpUrl(url: unknown): boolean {
 
 const FORWARDED_SSR_HEADERS = ['cookie', 'authorization'] as const
 
-function getForwardedSSRHeaders(): Record<string, string> {
+function originOf(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  try {
+    return new URL(value).origin
+  } catch {
+    return undefined
+  }
+}
+
+function resolveTargetOrigin(url: unknown, baseURL: string | undefined): string | undefined {
+  const target = url instanceof Request ? url.url : url instanceof URL ? url.href : url
+  if (typeof target !== 'string') return undefined
+  try {
+    return new URL(target, baseURL).origin
+  } catch {
+    return undefined
+  }
+}
+
+function isOwnOrigin(targetOrigin: string | undefined, request: Request): boolean {
+  if (!targetOrigin) return false
+  return [request.url, defaultBaseURL(), useBaseURL()].some((own) => originOf(own) === targetOrigin)
+}
+
+function getForwardedSSRHeaders(targetOrigin: string | undefined): Record<string, string> {
   if (typeof window !== 'undefined') return {}
   const request = getSSRContext()?.request
-  if (!request) return {}
+  if (!request || !isOwnOrigin(targetOrigin, request)) return {}
   const forwarded: Record<string, string> = {}
   for (const key of FORWARDED_SSR_HEADERS) {
     const value = request.headers.get(key)
@@ -61,7 +85,7 @@ export const $fetch: $Fetch = ((url: unknown, options?: FetchOptions) => {
     opts.baseURL
     ?? (isAbsoluteHttpUrl(url) ? undefined : defaultBaseURL())
 
-  const forwarded = getForwardedSSRHeaders()
+  const forwarded = getForwardedSSRHeaders(resolveTargetOrigin(url, baseURL))
   let headers: HeadersInit | undefined = opts.headers as HeadersInit | undefined
   if (Object.keys(forwarded).length > 0) {
     const merged = new Headers(headers)

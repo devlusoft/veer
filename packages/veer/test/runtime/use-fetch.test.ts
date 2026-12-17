@@ -444,6 +444,19 @@ describe('useFetch', () => {
       expect(outgoingHeaders(0).get('authorization')).toBe('Bearer token-lucia')
     })
 
+    it('does not send the credentials when the baseURL points to another host', async () => {
+      const { ctx, app } = setupServerContext({ requestHeaders })
+      mockResponseOnce(jsonResponse({ ok: true }))
+
+      await app.runWithContext(async () => {
+        useFetch('/v1/users', { key: 'external-api', baseURL: 'https://coreapi.example.com' })
+        await ctx.awaitAll()
+      })
+
+      expect(outgoingHeaders(0).get('cookie')).toBeNull()
+      expect(outgoingHeaders(0).get('authorization')).toBeNull()
+    })
+
     it('sends the cookie of its own request when the handler retries after an await', async () => {
       const { ctx, app } = setupServerContext({ requestHeaders })
       mockResponseOnce(jsonResponse({}, { status: 500 }))

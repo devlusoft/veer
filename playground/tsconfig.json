@@ -3,14 +3,16 @@
   "compilerOptions": {
     "types": ["vite/client", "node"],
     "paths": {
-      "#shared/*": ["shared/*"],
-      "@/*": ["app/*"]
+      "#shared/*": ["./shared/*"],
+      "@/*": ["./app/*"]
     }
   },
   "include": [
     ".veer/**/*.d.ts",
     "app/**/*.vue",
     "app/**/*.ts",
+    "server/**/*.ts",
+    "shared/**/*.ts",
     "veer.config.ts"
   ]
 }
