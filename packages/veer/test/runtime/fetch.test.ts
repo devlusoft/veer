@@ -308,6 +308,90 @@ describe('veer $fetch wrapper', () => {
     expect(outgoingHeaders.get('cookie')).toBe('sid=override')
   })
 
+  describe('with a Request as input', () => {
+    function tracedRequest(url: string, headers: HeadersInit = {}): Request {
+      return new Request(url, { headers: { 'x-trace': 't1', ...headers } })
+    }
+
+    it('sends the headers of the Request together with the forwarded session to its own origin', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => $fetch(tracedRequest('https://app.example.com/api/me')),
+      )
+
+      expect(sentHeaders().get('x-trace')).toBe('t1')
+      expect(sentHeaders().get('cookie')).toBe('sid=abc123')
+      expect(sentHeaders().get('authorization')).toBe('Bearer xyz')
+    })
+
+    it('lets the authorization of the Request win over the forwarded one', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => $fetch(tracedRequest('https://app.example.com/api/me', { authorization: 'Bearer service' })),
+      )
+
+      expect(sentHeaders().get('authorization')).toBe('Bearer service')
+      expect(sentHeaders().get('cookie')).toBe('sid=abc123')
+    })
+
+    it('lets options.headers win over the headers of the Request', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => $fetch(tracedRequest('https://app.example.com/api/me'), { headers: { 'x-trace': 't2' } }),
+      )
+
+      expect(sentHeaders().get('x-trace')).toBe('t2')
+      expect(sentHeaders().get('cookie')).toBe('sid=abc123')
+    })
+
+    it('keeps the headers of the Request and does not forward the session to another origin', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => $fetch(tracedRequest('https://coreapi.example.com/v1/users')),
+      )
+
+      expect(sentHeaders().get('x-trace')).toBe('t1')
+      expect(sentHeaders().get('cookie')).toBeNull()
+      expect(sentHeaders().get('authorization')).toBeNull()
+    })
+
+    it('merges options.headers over the headers of the Request on the client', async () => {
+      ;(globalThis as Record<string, unknown>).window = {
+        location: { origin: 'https://app.example.com' },
+      }
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+      await $fetch(tracedRequest('https://app.example.com/api/me'), { headers: { 'x-tenant': 'tenant-a' } })
+
+      expect(sentHeaders().get('x-trace')).toBe('t1')
+      expect(sentHeaders().get('x-tenant')).toBe('tenant-a')
+    })
+
+    it.each<[string, () => (request: Request) => Promise<unknown>]>([
+      ['$fetch.raw', () => $fetch.raw],
+      ['an instance from $fetch.create', () => $fetch.create({})],
+    ])('sends the headers of the Request and the forwarded session through %s', async (_name, fetcherOf) => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+      const fetcher = fetcherOf()
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => fetcher(tracedRequest('https://app.example.com/api/me')),
+      )
+
+      expect(sentHeaders().get('x-trace')).toBe('t1')
+      expect(sentHeaders().get('cookie')).toBe('sid=abc123')
+    })
+  })
+
   describe('$fetch.raw', () => {
     it('resolves a relative URL against the same base URL as $fetch and returns the status and the body', async () => {
       process.env.VEER_BASE_URL = 'http://localhost:4000'

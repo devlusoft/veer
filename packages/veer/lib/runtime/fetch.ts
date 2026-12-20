@@ -93,6 +93,22 @@ function mergeForwardedHeaders(
   return merged
 }
 
+function overlayHeaders(base: Headers, overrides: HeadersInit | undefined): Headers {
+  const merged = new Headers(base)
+  new Headers(overrides).forEach((value, key) => merged.set(key, value))
+  return merged
+}
+
+function resolveHeaders(
+  request: FetchRequest,
+  headers: HeadersInit | undefined,
+  defaultHeaders: HeadersInit | undefined,
+  forwarded: Record<string, string>,
+): HeadersInit | undefined {
+  const ownHeaders = request instanceof Request ? overlayHeaders(request.headers, headers) : headers
+  return mergeForwardedHeaders(ownHeaders, defaultHeaders, forwarded)
+}
+
 function withVeerDefaults<R extends ResponseType>(
   request: FetchRequest,
   options: FetchOptions<R> | undefined,
@@ -105,7 +121,7 @@ function withVeerDefaults<R extends ResponseType>(
   const forwarded = getForwardedSSRHeaders(resolveTargetOrigins(request, baseURL))
   return {
     ...options,
-    headers: mergeForwardedHeaders(options?.headers, defaults.headers, forwarded),
+    headers: resolveHeaders(request, options?.headers, defaults.headers, forwarded),
     baseURL,
   }
 }
