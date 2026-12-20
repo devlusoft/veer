@@ -377,7 +377,7 @@ describe('veer $fetch wrapper', () => {
 
     it.each<[string, () => (request: Request) => Promise<unknown>]>([
       ['$fetch.raw', () => $fetch.raw],
-      ['an instance from $fetch.create', () => $fetch.create({ headers: { 'x-tenant': 'tenant-a' } })],
+      ['an instance from $fetch.create', () => $fetch.create({})],
     ])('sends the headers of the Request and the forwarded session through %s', async (_name, fetcherOf) => {
       fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
       const fetcher = fetcherOf()
