@@ -167,6 +167,20 @@ describe('veer $fetch wrapper', () => {
     expect(sentHeaders().get('authorization')).toBeNull()
   })
 
+  it('does not forward the credentials to an absolute URL of its own origin when baseURL is another host', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+    await runWithSSRContext(
+      ssrContextOf(requestWithSession('https://app.example.com/original')),
+      () => $fetch('https://app.example.com/api/me', { baseURL: 'https://coreapi.example.com' }),
+    )
+
+    const [url] = fetchMock.mock.calls[0] as [string]
+    expect(new URL(url).origin).toBe('https://coreapi.example.com')
+    expect(sentHeaders().get('cookie')).toBeNull()
+    expect(sentHeaders().get('authorization')).toBeNull()
+  })
+
   it('does not forward the credentials to a protocol-relative URL on another host', async () => {
     delete (globalThis as Record<string, unknown>).window
     hadWindow = false
@@ -293,6 +307,142 @@ describe('veer $fetch wrapper', () => {
     const outgoingHeaders = init.headers instanceof Headers ? init.headers : new Headers(init.headers as HeadersInit)
     expect(outgoingHeaders.get('cookie')).toBe('sid=override')
   })
+
+  describe('$fetch.raw', () => {
+    it('resolves a relative URL against the same base URL as $fetch and returns the status and the body', async () => {
+      process.env.VEER_BASE_URL = 'http://localhost:4000'
+      fetchMock.mockResolvedValueOnce(jsonResponse({ id: 'cus_1', name: 'Example Customer' }, { status: 201 }))
+
+      const response = await $fetch.raw('/pg/customers', { method: 'POST', body: { name: 'Example Customer' } })
+
+      const [url] = fetchMock.mock.calls[0] as [string]
+      expect(url).toBe('http://localhost:4000/pg/customers')
+      expect(response.status).toBe(201)
+      expect(response._data).toEqual({ id: 'cus_1', name: 'Example Customer' })
+    })
+
+    it('resolves a relative URL to window.location.origin on the client', async () => {
+      ;(globalThis as Record<string, unknown>).window = {
+        location: { origin: 'https://app.example.com' },
+      }
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+      const response = await $fetch.raw('/api/me')
+
+      const [url] = fetchMock.mock.calls[0] as [string]
+      expect(url).toBe('https://app.example.com/api/me')
+      expect(response._data).toEqual({ ok: true })
+    })
+
+    it('forwards the credentials of the SSR request to its own origin', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => $fetch.raw('https://app.example.com/api/me'),
+      )
+
+      expect(sentHeaders().get('cookie')).toBe('sid=abc123')
+      expect(sentHeaders().get('authorization')).toBe('Bearer xyz')
+    })
+
+    it('does not forward the credentials of the SSR request to another origin', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => $fetch.raw('https://coreapi.example.com/v1/users'),
+      )
+
+      expect(sentHeaders().get('cookie')).toBeNull()
+      expect(sentHeaders().get('authorization')).toBeNull()
+    })
+
+    it('rejects an HTTP error with a FetchError carrying its status and data', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ code: 'conflict' }, { status: 409 }))
+
+      const error = await $fetch.raw('/pg/customers', { method: 'POST', body: { name: 'Example Customer' } })
+        .then(() => undefined, (rejection: unknown) => rejection)
+
+      expect(error).toBeInstanceOf(VeerFetchError)
+      expect(error).toHaveProperty('status', 409)
+      expect(error).toHaveProperty('data', { code: 'conflict' })
+    })
+  })
+
+  describe('$fetch.native', () => {
+    it('calls fetch without a base URL nor forwarded headers', async () => {
+      fetchMock.mockResolvedValueOnce(new Response('ok'))
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => $fetch.native('/api/me'),
+      )
+
+      expect(fetchMock).toHaveBeenCalledWith('/api/me')
+    })
+  })
+
+  describe('$fetch.create', () => {
+    it('applies its defaults and keeps the base URL and forwarded credentials of Veer', async () => {
+      process.env.VEER_BASE_URL = 'https://app.example.com'
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+      const tenantFetch = $fetch.create({ headers: { 'x-tenant': 'tenant-a' } })
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => tenantFetch('/api/me'),
+      )
+
+      const [url] = fetchMock.mock.calls[0] as [string]
+      expect(url).toBe('https://app.example.com/api/me')
+      expect(sentHeaders().get('x-tenant')).toBe('tenant-a')
+      expect(sentHeaders().get('cookie')).toBe('sid=abc123')
+    })
+
+    it('lets its baseURL win and does not forward the credentials when it points to another origin', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+      const coreApiFetch = $fetch.create({ baseURL: 'https://coreapi.example.com' })
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => coreApiFetch.raw('/v1/users'),
+      )
+
+      const [url] = fetchMock.mock.calls[0] as [string]
+      expect(url).toBe('https://coreapi.example.com/v1/users')
+      expect(sentHeaders().get('cookie')).toBeNull()
+      expect(sentHeaders().get('authorization')).toBeNull()
+    })
+
+    it('does not forward the credentials from raw to an absolute URL of its own origin when its baseURL is another host', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+      const coreApiFetch = $fetch.create({ baseURL: 'https://coreapi.example.com' })
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => coreApiFetch.raw('https://app.example.com/api/me'),
+      )
+
+      const [url] = fetchMock.mock.calls[0] as [string]
+      expect(new URL(url).origin).toBe('https://coreapi.example.com')
+      expect(sentHeaders().get('cookie')).toBeNull()
+      expect(sentHeaders().get('authorization')).toBeNull()
+    })
+
+    it('lets a default header win over the forwarded one', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }))
+      const serviceFetch = $fetch.create({ headers: { authorization: 'Bearer service' } })
+
+      await runWithSSRContext(
+        ssrContextOf(requestWithSession('https://app.example.com/original')),
+        () => serviceFetch('/api/me'),
+      )
+
+      expect(sentHeaders().get('authorization')).toBe('Bearer service')
+      expect(sentHeaders().get('cookie')).toBe('sid=abc123')
+    })
+  })
 })
 
 describe('veer $fetch exports', () => {
@@ -316,6 +466,16 @@ describe('veer $fetch exports', () => {
 
   it('$fetch itself is callable', () => {
     expect(typeof $fetch).toBe('function')
+  })
+
+  it.each([
+    ['$fetch', () => $fetch],
+    ['an instance from $fetch.create', () => $fetch.create({})],
+  ])('%s carries raw, native and create', (_name, instanceOf) => {
+    const instance = instanceOf()
+    for (const method of ['raw', 'native', 'create'] as const) {
+      expect(instance[method], method).toBeTypeOf('function')
+    }
   })
 
   it('$fetch is distinct from the raw ofetch $fetch (it carries defaults)', () => {
