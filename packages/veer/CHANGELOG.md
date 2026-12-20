@@ -1,5 +1,19 @@
 # @devlusoft/veer
 
+## 0.5.1
+
+### Patch Changes
+
+- 586f688: `$fetch.raw`, `$fetch.native` and `$fetch.create` now exist at runtime. Before, `$fetch` was typed as ofetch's `$Fetch` but was only the function, so `$fetch.raw(...)` compiled and then threw `TypeError: $fetch.raw is not a function`.
+
+  `$fetch.raw` applies the same base URL and SSR forwarding of `cookie` and `authorization` as `$fetch`, and rejects with `FetchError` on an HTTP error. `$fetch.native` is the native `fetch`, without defaults. `$fetch.create(defaults)` returns a `$Fetch` whose defaults sit on top of Veer's: its `baseURL` and headers win. Instances from `create` also carry `raw`, `native` and `create`.
+
+  `$fetch` no longer forwards `cookie` and `authorization` when a `baseURL` points to another host and the URL is absolute. ofetch prepends the `baseURL` to an absolute URL as well, so `$fetch('https://app.example.com/api/me', { baseURL: 'https://coreapi.example.com' })` was sent to `coreapi.example.com` carrying the user's credentials. The credentials are now forwarded only when both the `baseURL` and the URL are on the app's own origin.
+
+- 073405c: A `Request` passed to `$fetch`, `$fetch.raw` or an instance from `$fetch.create` keeps its headers. Before, during SSR to the app's own origin, `$fetch` sent only the forwarded `cookie` and `authorization`, so `$fetch(new Request(url, { headers: { 'x-trace': 't1' } }))` went out without `x-trace`.
+
+  With a `Request` as input, the headers sent are those of the `Request`, with `options.headers` on top, plus `cookie` and `authorization` forwarded only when the `Request` does not carry them and it goes to the app's own origin. `options.headers` is now merged over the headers of the `Request` instead of replacing them, on the client as well.
+
 ## 0.5.0
 
 ### Minor Changes
